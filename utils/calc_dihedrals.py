@@ -36,49 +36,52 @@ def calculate_dihedral(p0: np.ndarray, p1: np.ndarray, p2: np.ndarray, p3: np.nd
     angle = np.degrees(np.arctan2(y, x))
     return angle
 
-def xyz_to_mol(atoms: List[str], coords: np.ndarray) -> Chem.Mol:
-    """Create an RDKit molecule from atoms and coordinates (distance-based bonding)."""
-    mol = Chem.RWMol()
-    atom_indices = []
-    for atom in atoms:
-        a = Chem.Atom(atom)
-        idx = mol.AddAtom(a)
-        atom_indices.append(idx)
-    
-    # Add a conformer with the 3D coordinates
-    conf = Chem.Conformer(len(atoms))
-    for i in range(len(atoms)):
-        conf.SetAtomPosition(i, coords[i].tolist())
-    mol.AddConformer(conf)
+import re
 
-    # Add bonds based on interatomic distances (covalent radii + tolerance)
-    cov_radii = {
-        'H': 0.31, 'C': 0.76, 'N': 0.71, 'O': 0.66, 'F': 0.57, 'P': 1.07, 'S': 1.05, 'Cl': 1.02,
-        # Add more as needed
-    }
+def xyz_to_mol(atoms: List[str], coords: np.ndarray, xyz_file: Optional[str] = None) -> Chem.Mol:
+    # Fast, exact path: reuse the SMILES stored in line 2 of the XYZ file
+    if xyz_file is not None:
+        with open(xyz_file) as f:
+            f.readline()
+            header = f.readline()
+        m = re.search(r"smiles=(\S+)", header)
+        if m:
+            mol0 = Chem.MolFromSmiles(m.group(1))
+            if mol0 is not None:
+                mol = Chem.AddHs(mol0)
+                if mol.GetNumAtoms() == len(atoms) and [a.GetSymbol() for a in mol.GetAtoms()] == atoms:
+                    conf = Chem.Conformer(len(atoms))
+                    for i, c in enumerate(coords):
+                        conf.SetAtomPosition(i, c.tolist())
+                    mol.AddConformer(conf, assignId=True)
+                    return mol
+
+    # Fallback for plain XYZ files without a smiles= header (no DetermineBonds hang)
+    mol = Chem.RWMol()
+    for atom in atoms:
+        mol.AddAtom(Chem.Atom(atom))
+    conf = Chem.Conformer(len(atoms))
+    for i, c in enumerate(coords):
+        conf.SetAtomPosition(i, c.tolist())
+    mol.AddConformer(conf, assignId=True)
+
+    cov_radii = {'H': 0.31, 'C': 0.76, 'N': 0.71, 'O': 0.66, 'F': 0.57, 'P': 1.07, 'S': 1.05, 'Cl': 1.02}
     n = len(atoms)
     for i in range(n):
-        for j in range(i+1, n):
-            r1 = cov_radii.get(atoms[i], 0.7)
-            r2 = cov_radii.get(atoms[j], 0.7)
-            dist = np.linalg.norm(coords[i] - coords[j])
-            if dist <= (r1 + r2 + 0.4):  # tolerance
+        for j in range(i + 1, n):
+            r1 = cov_radii.get(atoms[i], 0.75)
+            r2 = cov_radii.get(atoms[j], 0.75)
+            if np.linalg.norm(coords[i] - coords[j]) <= (r1 + r2 + 0.4):
                 mol.AddBond(i, j, Chem.BondType.SINGLE)
 
     mol = mol.GetMol()
-    
-    # Determine bond orders from 3D coordinates
-    try:
-        # Let RDKit determine the charge automatically
-        rdDetermineBonds.DetermineBonds(mol)
-    except Exception as e:
-        print(f"Warning: Could not determine bond orders: {e}")
-    
+    Chem.GetSymmSSSR(mol)  # initialize ring info without triggering valence backtracking
     return mol
+
 
 def find_dihedrals_from_xyz(xyz_file: str) -> List[Tuple[Tuple[int, int, int, int], float]]:
     atoms, coords = read_xyz(xyz_file)
-    mol = xyz_to_mol(atoms, coords)
+    mol = xyz_to_mol(atoms, coords, xyz_file=xyz_file)
     # Try sanitizing the molecule
     try:
         Chem.SanitizeMol(mol)
@@ -548,7 +551,7 @@ def main() -> None:
         xyz_file = args.input
         dihedral_info = find_dihedrals_from_xyz(xyz_file)
         atoms, coords = read_xyz(xyz_file)
-        mol = xyz_to_mol(atoms, coords)
+        mol = xyz_to_mol(atoms, coords, xyz_file=xyz_file)
         try:
             Chem.SanitizeMol(mol)
         except Exception:
