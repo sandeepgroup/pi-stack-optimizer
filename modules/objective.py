@@ -77,7 +77,7 @@ class BatchObjective:
                 
                 # Check for topology violation
                 if result[0] is None:
-                    precomputed.append(FAILURE_PENALTY_BASE)
+                    precomputed.append(1.0e12)
                     tasks.append(None)
                     continue
                 
@@ -102,7 +102,7 @@ class BatchObjective:
                 precomputed.append(None)
             except Exception:
                 tasks.append(None)
-                precomputed.append(1.0e6)
+                precomputed.append(1.0e12)
         job_ids = []
         for task in tasks:
             if task is not None:
@@ -124,7 +124,7 @@ class BatchObjective:
                 continue
 
             if task is None or job_pair is None:
-                results.append(1.0e6)
+                results.append(1.0e12)
                 continue
             _, _, _, total_penalty = task
             mono_id, stack_id = job_pair
@@ -154,7 +154,7 @@ class BatchObjective:
                 
                 # Check for topology violation
                 if result[0] is None:
-                    results.append(FAILURE_PENALTY_BASE)
+                    results.append(1.0e12)
                     continue
                 
                 modified_coords, intra_penalty = result
@@ -188,7 +188,7 @@ class BatchObjective:
                 except Exception:
                     results.append(FAILURE_PENALTY_BASE + FAILURE_PENALTY_CLASH_MULT * total_penalty)
             except Exception:
-                results.append(1.0e6)
+                results.append(1.0e12)
         return np.array(results)
 
     def _apply_torsions(self, reduced_taus: np.ndarray) -> Tuple[np.ndarray, float]:
